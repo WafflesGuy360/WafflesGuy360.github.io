@@ -664,7 +664,7 @@ const hit=(x,y)=>solid(x+.18,y)||solid(x-.18,y)||solid(x,y+.18)||solid(x,y-.18);
 // Hands are solid spheres. While a hand touches a floor/wall it "grips": the body moves opposite to the hand's motion.
 // Letting go keeps the smoothed body velocity, so you can launch yourself. No sticks needed.
 let gSnap=false,gOnFloor=false,gorilla=true,gInit=false,rigBase=0,slBtn=0;
-const GR=.05,GSKIN=.02,HEAD_FLOOR=.10,GDEEP=.9,GMAXV=22,GGRAV=9.8,GAWAY=.5;
+const GR=.05,GSKIN=.02,HEAD_FLOOR=.10,GDEEP=.9,GMAXV=9.5,GGRAV=9.8,GAWAY=.5; // GMAXV lowered so VR players are slower too
 const gVel=new THREE.Vector3(),gHist=[],gHand=[0,1].map(()=>({last:new THREE.Vector3(),has:false,touch:false,wallTime:0}));
 const gW=new THREE.Vector3(),gM=new THREE.Vector3(),gS=new THREE.Vector3(),gN=new THREE.Vector3(),gHit={d:0,x:0,y:0,z:0};
 const tileSolid=(x,y)=>x<0||y<0||x>=N||y>=N||!!((map[y][x]&&map[y][x]!==4)||blk[y][x]);
@@ -1245,6 +1245,7 @@ let star=null;
 let lf=1,dipUntil=0,COL=4,ema=.016,last=performance.now();
 let oHoldStart=0,qHoldStart=0,bothTrig=0,gripL=0,gripR=0;
 let nextBeat=0,nextRepath=0;
+let mpMove=0; // 0 idle · 1 walk · 2 run — sent to other players for avatar anim
 const FOV=Math.PI/2,TF=Math.tan(FOV/2);
 const WALL_H=1.85;
 const SIGHT_RANGE=90; // how far (in tiles) the monster can SEE you - walls always block it
@@ -1801,11 +1802,14 @@ function loop(now){
     if(xr){if(pd.sl&&!slBtn){gorilla=!gorilla;gReset()}slBtn=pd.sl?1:0;keys.KeyQ=pd.q?1:0;keys.KeyO=pd.y?1:0;if(Math.abs(pd.tx)>.6){if(!snapLk){turn(Math.sign(pd.tx)*Math.PI/6);snapLk=1}}else if(Math.abs(pd.tx)<.3)snapLk=0}
     const fw=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)+(GM?0:pd.my||0),st=(keys.KeyD?1:0)-(keys.KeyA?1:0)+(GM?0:pd.mx||0);
     const moving=Math.abs(fw)+Math.abs(st)>.1,run=(keys.ShiftLeft||keys.ShiftRight||pd.run)&&moving;let ha=pa;if(xr){camera.getWorldDirection(v2);ha=Math.atan2(v2.z,v2.x)}
-    const sp=(run?28:15)*dt,c=Math.cos(ha),sn=Math.sin(ha),mx=(c*fw-sn*st)*sp,my=(sn*fw+c*st)*sp,m=.25;
+    // much slower than the original sprint speeds so the halls feel bigger and more tense
+    const sp=(run?9.2:5.2)*dt,c=Math.cos(ha),sn=Math.sin(ha),mx=(c*fw-sn*st)*sp,my=(sn*fw+c*st)*sp,m=.25;
     if(!solid(px+mx+Math.sign(mx)*m,py)){rig.position.x+=mx;px+=mx}
     if(!solid(px,py+my+Math.sign(my)*m)){rig.position.z+=my;py+=my}
     if(GM)gorillaStep(dt);
-    if(moving&&!xr)bob+=dt*(run?14:10);
+    if(moving&&!xr)bob+=dt*(run?9:6);
+    // local move state for multiplayer avatar animation (0 idle, 1 walk, 2 run)
+    mpMove=moving?(run?2:1):0;
     safeIn=inSafe(px,py);
 
     // auto-pickup when walking over items; E also grabs nearby
@@ -1943,25 +1947,56 @@ const CODE_CH="ABCDEFGHJKMNPQRSTUVWXYZ23456789",mkCode=()=>Array.from({length:5}
 const mpSt=t=>{mpq("mpStat").textContent=t};
 function mpBar(){const b=mpq("mpbar");if(!MP.on){b.style.display="none";return}
   b.style.display="block";b.textContent=`ONLINE · ROOM ${MP.code} · ${[MP.name+" (YOU)",...[...MP.players.values()].map(r=>r.n)].join(", ")}`}
-function bodyCanvas(h){const c=mkc(64,128),g=c.getContext("2d"),col=`hsl(${h},38%,40%)`,dk=`hsl(${h},30%,16%)`;
-  g.fillStyle=dk;g.beginPath();g.arc(32,20,13,0,7);g.fill();g.fillStyle=col;g.fillRect(16,36,32,48);g.fillRect(8,38,8,40);g.fillRect(48,38,8,40);
-  g.fillStyle=dk;g.fillRect(18,84,12,40);g.fillRect(34,84,12,40);g.fillStyle="#fff3b0";g.fillRect(26,10,12,5);return c}
 function tagCanvas(n){const c=mkc(256,64),g=c.getContext("2d");g.font="bold 30px 'Courier New',monospace";g.textAlign="center";g.fillStyle="#e5c855";g.shadowColor="#000";g.shadowBlur=6;g.fillText(n,128,42);return c}
+// simple low-poly 3D humanoid — limbs are joint groups so we can swing them for walk/run
+function mkPlayerModel(hue){
+  const col=new THREE.Color().setHSL(hue/360,.42,.38);
+  const skin=new THREE.Color().setHSL(.08,.35,.55);
+  const dark=col.clone().multiplyScalar(.55);
+  const mat=(c,litOn)=>litOn?lit(new THREE.MeshBasicMaterial({color:c}),.15):new THREE.MeshBasicMaterial({color:c});
+  const box=(w,h,d,c,litOn=true)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c,litOn));m.castShadow=false;return m};
+  const root=new THREE.Group();
+  // torso
+  const torso=box(.34,.48,.2,col);torso.position.y=1.05;root.add(torso);
+  // head
+  const head=box(.26,.28,.26,skin);head.position.y=1.45;root.add(head);
+  const face=box(.18,.06,.04,0x1a1208,false);face.position.set(0,1.44,.14);root.add(face);
+  // arms — pivot at shoulder
+  const mkArm=(side)=>{
+    const pivot=new THREE.Group();pivot.position.set(side*.22,1.24,0);
+    const upper=box(.1,.34,.1,col);upper.position.y=-.15;pivot.add(upper);
+    const lower=box(.09,.3,.09,skin);lower.position.y=-.42;pivot.add(lower);
+    root.add(pivot);return pivot;
+  };
+  // legs — pivot at hip
+  const mkLeg=(side)=>{
+    const pivot=new THREE.Group();pivot.position.set(side*.1,.78,0);
+    const upper=box(.12,.4,.14,dark);upper.position.y=-.18;pivot.add(upper);
+    const lower=box(.11,.36,.12,dark);lower.position.y=-.5;pivot.add(lower);
+    const foot=box(.12,.06,.2,0x222);foot.position.set(0,-.7,.04);pivot.add(foot);
+    root.add(pivot);return pivot;
+  };
+  return{root,lArm:mkArm(-1),rArm:mkArm(1),lLeg:mkLeg(-1),rLeg:mkLeg(1),torso,head};
+}
 function mpAdd(id,n){
   if(MP.players.has(id)||id===MP.id)return;
   let hue=0;for(const ch of id)hue=(hue*31+ch.charCodeAt(0))%360;
-  const g=new THREE.Group(),
-    body=new THREE.Sprite(lit(new THREE.SpriteMaterial({map:mk(bodyCanvas(hue)),alphaTest:.05}),0,true,.35)),
-    glow=new THREE.Sprite(new THREE.SpriteMaterial({map:mpGlowTex,color:0xffe9b0,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false})),
-    tag=new THREE.Sprite(new THREE.SpriteMaterial({map:mk(tagCanvas(n)),transparent:true,depthWrite:false,opacity:.8})),
-    cg=new THREE.ConeGeometry(1.7,7,20,1,true);cg.translate(0,-3.5,0);cg.rotateZ(Math.PI/2); // apex at the head, opens along +X (rotated to the yaw below)
+  const model=mkPlayerModel(hue);
+  const g=new THREE.Group();
+  g.add(model.root);
+  const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:mpGlowTex,color:0xffe9b0,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false}));
+  const tag=new THREE.Sprite(new THREE.SpriteMaterial({map:mk(tagCanvas(n)),transparent:true,depthWrite:false,opacity:.85}));
+  const cg=new THREE.ConeGeometry(1.7,7,20,1,true);cg.translate(0,-3.5,0);cg.rotateZ(Math.PI/2);
   const beam=new THREE.Mesh(cg,new THREE.MeshBasicMaterial({color:0xffe9b0,transparent:true,opacity:.07,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));
-  glow.scale.set(.6,.6,1);tag.scale.set(1.3,.32,1);g.add(body,glow,beam,tag);g.visible=false;rpG.add(g);
-  MP.players.set(id,{id,n,g,body,glow,beam,tag,x:SPX,y:SPY,z:.9,a:0,f:1,v:0,al:0,init:false,hh:.9,ha:0});mpBar();
+  glow.scale.set(.5,.5,1);tag.scale.set(1.3,.32,1);g.add(glow,beam,tag);g.visible=false;rpG.add(g);
+  MP.players.set(id,{id,n,g,model,glow,beam,tag,x:SPX,y:SPY,z:.9,a:0,f:1,v:0,mv:0,al:0,init:false,hh:.9,ha:0,phase:Math.random()*6.28});mpBar();
 }
-function mpRem(id){const r=MP.players.get(id);if(!r)return;rpG.remove(r.g);for(const o of [r.body,r.glow,r.tag])o.material.dispose();r.beam.geometry.dispose();r.beam.material.dispose();MP.players.delete(id);mpBar()}
+function mpRem(id){const r=MP.players.get(id);if(!r)return;rpG.remove(r.g);
+  r.model.root.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(o.material.map)o.material.map.dispose();o.material.dispose()}});
+  r.glow.material.dispose();r.tag.material.map.dispose();r.tag.material.dispose();r.beam.geometry.dispose();r.beam.material.dispose();
+  MP.players.delete(id);mpBar()}
 function mpUpd(d){let r=MP.players.get(d.id);if(!r){mpAdd(d.id,"PLAYER");r=MP.players.get(d.id);if(!r)return}
-  r.x=d.x;r.y=d.y;r.z=d.z;r.a=d.a;r.f=d.f;r.v=d.v;r.al=d.al}
+  r.x=d.x;r.y=d.y;r.z=d.z;r.a=d.a;r.f=d.f;r.v=d.v;r.al=d.al;if(d.mv!=null)r.mv=d.mv}
 const mpBc=(m,except)=>{for(const [id,c] of MP.conns)if(id!==except&&c.open)c.send(m)};
 MP.out=m=>{if(!MP.on)return;if(MP.host)mpBc(m);else if(MP.conn&&MP.conn.open)MP.conn.send(m)};
 
@@ -2034,19 +2069,41 @@ MP.step=function(mon,now,dt,dist,los,safe){
 };
 MP.tick=function(now,dt,xr){
   const k=1-Math.exp(-dt*16);
-  for(const r of MP.players.values()){ // glide avatars between network updates
+  for(const r of MP.players.values()){ // glide avatars between network updates + limb animation
     const g=r.g;g.visible=!!r.al;if(!r.al){r.init=false;continue}
     if(!r.init){g.position.set(r.x,0,r.y);r.hh=r.z;r.ha=r.a;r.init=true}
     g.position.x+=(r.x-g.position.x)*k;g.position.z+=(r.y-g.position.z)*k;r.hh+=(r.z-r.hh)*k;
     let da=r.a-r.ha;da=Math.atan2(Math.sin(da),Math.cos(da));r.ha+=da*k;
+    // face the direction the player is looking (model faces +Z by default → yaw = -ha + π/2)
+    g.rotation.y=-r.ha+Math.PI/2;
     const h=Math.max(.8,r.hh+.12);
-    r.body.scale.set(h*.5,h,1);r.body.position.y=h/2;
-    r.glow.position.y=r.beam.position.y=r.hh;r.glow.visible=r.beam.visible=false;r.beam.rotation.y=-r.ha;r.tag.position.y=h+.3;
+    // scale whole body so taller VR players look taller
+    const sc=Math.max(.85,Math.min(1.25,h/1.65));
+    r.model.root.scale.set(sc,sc,sc);
+    // walk / run limb swing
+    const mv=r.mv|0;
+    const speed=mv===2?11:mv===1?6.5:0;
+    if(speed>0)r.phase+=dt*speed;else r.phase*=Math.max(0,1-dt*8);
+    const swing=Math.sin(r.phase)*(mv===2?.85:.55);
+    const armSwing=swing*.7;
+    r.model.lLeg.rotation.x=swing;r.model.rLeg.rotation.x=-swing;
+    r.model.lArm.rotation.x=-armSwing;r.model.rArm.rotation.x=armSwing;
+    // slight bob while moving
+    r.model.root.position.y=speed?Math.abs(Math.sin(r.phase*2))*.04:0;
+    r.glow.position.y=r.hh;r.beam.position.y=r.hh;
+    r.glow.visible=r.beam.visible=false;
+    r.beam.rotation.y=-r.ha;
+    r.tag.position.y=h*.95+.35;
   }
   if(!MP.on)return;
   if(now-MP.sendAt>=66){MP.sendAt=now;
     camera.getWorldPosition(mpV);camera.getWorldDirection(mpD);
-    MP.out({t:"p",id:MP.id,x:+px.toFixed(2),y:+py.toFixed(2),z:+mpV.y.toFixed(2),a:+Math.atan2(mpD.z,mpD.x).toFixed(2),f:flWant?1:0,v:xr?1:0,al:state==="play"?1:0})}
+    // also send move state so remote avatars can animate walk/run
+    let sendMv=mpMove;
+    if(xr&&gorilla){ // gorilla locomotion: estimate from velocity
+      const sp=gVel.length();sendMv=sp>4?2:sp>1?1:0;
+    }
+    MP.out({t:"p",id:MP.id,x:+px.toFixed(2),y:+py.toFixed(2),z:+mpV.y.toFixed(2),a:+Math.atan2(mpD.z,mpD.x).toFixed(2),f:flWant?1:0,v:xr?1:0,mv:sendMv,al:state==="play"?1:0})}
   if(MP.host){
     const m=monsters[0];
     if(now-MP.monAt>=66&&m){MP.monAt=now;mpBc({t:"m",x:+m.x.toFixed(2),y:+m.y.toFixed(2)})}
