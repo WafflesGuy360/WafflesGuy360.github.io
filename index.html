@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Horizen & Beyond</title>
+<style>
+  :root { --cyan:#4df3ff; --orange:#ff7a1a; --pink:#ff3d8b; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { height:100%; overflow:hidden; background:#02030a; color:#fff;
+    font-family:"Trebuchet MS","Segoe UI",sans-serif; }
+  canvas#space { position:fixed; inset:0; width:100%; height:100%; }
+  .horizon { position:fixed; left:-10%; right:-10%; bottom:-40vh; height:60vh; border-radius:50%;
+    background:radial-gradient(ellipse at 50% 0%, #1b4fff 0%, #0a1a5c 25%, #040716 60%);
+    box-shadow:0 -10px 80px 10px rgba(77,243,255,.55), inset 0 20px 60px rgba(77,243,255,.5);
+    pointer-events:none; }
+  .wrap { position:relative; z-index:2; height:100%; display:flex; align-items:center;
+    justify-content:space-between; padding:0 6vw; gap:4vw; transition:opacity .6s; }
+  .left { flex:0 0 auto; max-width:520px; }
+  .tag { letter-spacing:.5em; font-size:.8rem; color:var(--cyan); text-transform:uppercase; margin-bottom:14px; opacity:.85; }
+  h1 { font-size:clamp(2.6rem,6vw,5.5rem); line-height:.95; font-weight:900; text-transform:uppercase;
+    letter-spacing:.04em; background:linear-gradient(180deg,#fff 0%,#9fe9ff 45%,#4d7bff 100%);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter:drop-shadow(0 0 18px rgba(77,243,255,.55)); animation:pulse 4s ease-in-out infinite; }
+  h1 span { display:block; font-size:.5em; background:linear-gradient(90deg,var(--orange),var(--pink));
+    -webkit-background-clip:text; background-clip:text; color:transparent; }
+  @keyframes pulse { 50% { filter:drop-shadow(0 0 32px rgba(77,243,255,.95)); } }
+  .menu { margin-top:38px; display:flex; flex-direction:column; gap:14px; width:min(340px,80vw); }
+  .btn { position:relative; display:block; padding:16px 26px; font:inherit; font-size:1.05rem; font-weight:800;
+    letter-spacing:.25em; text-transform:uppercase; color:#fff; text-decoration:none; text-align:left; cursor:pointer;
+    background:rgba(20,30,70,.45); border:0; outline:0;
+    clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px));
+    box-shadow:inset 0 0 0 1px rgba(77,243,255,.45); transition:transform .25s, box-shadow .25s; overflow:hidden; }
+  .btn::before { content:""; position:absolute; inset:0; background:linear-gradient(90deg,transparent,rgba(77,243,255,.35),transparent);
+    transform:translateX(-100%); transition:transform .6s; pointer-events:none; }
+  .btn:hover,.btn:focus-visible { transform:translateX(12px); box-shadow:inset 0 0 0 1px var(--cyan), inset 0 0 25px rgba(77,243,255,.35); }
+  .btn:hover::before,.btn:focus-visible::before { transform:translateX(100%); }
+  .btn.play { background:linear-gradient(90deg,var(--orange),var(--pink)); font-size:1.3rem; box-shadow:none; }
+  .btn.play:hover,.btn.play:focus-visible { box-shadow:inset 0 0 30px rgba(255,255,255,.35); filter:drop-shadow(0 0 14px rgba(255,100,40,.9)); }
+  .btn small { float:right; opacity:.6; font-size:.7rem; letter-spacing:.1em; line-height:1.9; }
+
+  .videos { flex:1; min-width:0; height:auto; aspect-ratio:16/9; max-width:820px; display:grid; gap:12px;
+    grid-template-columns:1fr; grid-template-rows:1fr; align-items:center; perspective:1200px; }
+  .vid { position:relative; width:100%; height:100%; overflow:hidden; background:#050a1e; border:1px solid rgba(77,243,255,.4);
+    box-shadow:0 0 25px rgba(77,243,255,.2); border-radius:6px; transition:transform .4s, box-shadow .4s, border-color .4s; }
+            .vid video { width:100%; height:100%; object-fit:cover; display:block; }
+  .vid::after { content:""; position:absolute; inset:0; pointer-events:none;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.12) 0 1px,transparent 1px 3px); }
+  .vid:hover { transform:scale(1.04) translateZ(30px); z-index:3; border-color:var(--cyan); box-shadow:0 0 40px rgba(77,243,255,.7); }
+
+  body.launch .left { opacity:0; transition:opacity .6s; pointer-events:none; }
+  body.launch .videos { transition:transform 2s cubic-bezier(.5,0,1,.6), opacity 2s; transform:scale(2.2); opacity:0; }
+  #count { position:fixed; inset:0; z-index:5; display:none; align-items:center; justify-content:center;
+    font-size:14vw; font-weight:900; color:var(--cyan); text-shadow:0 0 50px var(--cyan); pointer-events:none; }
+  #fade { position:fixed; inset:0; background:#fff; opacity:0; z-index:9; pointer-events:none; transition:opacity .8s; }
+  .modal { position:fixed; inset:0; z-index:8; display:none; align-items:center; justify-content:center; background:rgba(0,0,10,.75); }
+  .modal.open { display:flex; }
+  .card { width:min(480px,88vw); padding:30px; border:1px solid var(--cyan); background:rgba(8,14,40,.96); box-shadow:0 0 40px rgba(77,243,255,.35); }
+  .card h2 { color:var(--cyan); letter-spacing:.2em; margin-bottom:14px; text-transform:uppercase; }
+  .card p, .card li { line-height:1.8; color:#cfe; list-style:none; }
+  .card .btn { margin-top:20px; width:100%; text-align:center; }
+  footer { position:fixed; bottom:12px; width:100%; text-align:center; font-size:.7rem; letter-spacing:.3em; opacity:.45; z-index:2; pointer-events:none; }
+  @media (max-width:860px){
+    .wrap { flex-direction:column; justify-content:center; padding:4vh 6vw; }
+    .videos { width:100%; flex:none; }
+    .menu { margin-top:20px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="space"></canvas>
+<div class="horizon"></div>
+
+<div class="wrap">
+  <div class="left">
+    <div class="tag">Mission Control • Online</div>
+    <h1>Horizen <span>&amp; Beyond</span></h1>
+    <nav class="menu">
+      <a class="btn play" id="play" href="/game/HAB.html">🚀 Launch <small>ENTER</small></a>
+      <button class="btn" data-modal="missions">Missions</button>
+      <button class="btn" data-modal="controls">Controls</button>
+      <button class="btn" data-modal="credits">Credits</button>
+    </nav>
+  </div>
+
+  <div class="videos">
+    <div class="vid"><video src="/menu/videos/video1.mp4" autoplay muted loop playsinline preload="auto"></video></div>
+  </div>
+</div>
+
+<div id="count"></div>
+<div id="fade"></div>
+
+<div class="modal" id="missions"><div class="card"><h2>Missions</h2>
+  <ul><li>🛰 Mission 01 — Break the atmosphere</li><li>🌙 Mission 02 — Lunar orbit</li>
+  <li>🔴 Mission 03 — Red planet run</li><li>✨ Mission 04 — Beyond the horizon</li></ul>
+  <button class="btn close">Close</button></div></div>
+<div class="modal" id="controls"><div class="card"><h2>Controls</h2>
+  <ul><li>W / ↑ — Thrust</li><li>A D / ← → — Steer</li><li>Space — Boost</li><li>Esc — Pause</li></ul>
+  <button class="btn close">Close</button></div></div>
+<div class="modal" id="credits"><div class="card"><h2>Credits</h2>
+  <p>Horizen &amp; Beyond — designed and built by Tom.<br>Ad astra per aspera.</p>
+  <button class="btn close">Close</button></div></div>
+
+<footer>HORIZEN &amp; BEYOND • V0.2</footer>
+
+<script>
+const cv = document.getElementById('space'), ctx = cv.getContext('2d');
+let W, H, stars = [], mx = 0, my = 0, speed = 1;
+function resize(){
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * d; cv.height = H * d;
+  ctx.setTransform(d,0,0,d,0,0);
+}
+addEventListener('resize', resize); resize();
+for (let i = 0; i < 260; i++) stars.push({x:Math.random(), y:Math.random(), z:Math.random()*3+.3, t:Math.random()*6});
+addEventListener('mousemove', e => { mx = e.clientX/W - .5; my = e.clientY/H - .5; });
+const streaks = [];
+function frame(){
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#02030a'; ctx.fillRect(0,0,W,H);
+  for (const s of stars){
+    s.y += .0003 * s.z * speed; if (s.y > 1) { s.y = 0; s.x = Math.random(); }
+    s.t += .03;
+    const x = s.x*W - mx*s.z*25, y = s.y*H - my*s.z*25;
+    ctx.globalAlpha = .55 + .45*Math.sin(s.t);
+    ctx.fillStyle = s.z > 2 ? '#9fe9ff' : '#fff';
+    ctx.fillRect(x, y, s.z*.8, speed > 5 ? s.z*speed*2 : s.z*.8);
+  }
+  ctx.globalAlpha = 1;
+  if (Math.random() < .008) streaks.push({x:Math.random()*W, y:Math.random()*H*.4, l:0});
+  for (let i = streaks.length-1; i >= 0; i--){
+    const s = streaks[i]; s.l += 14; s.x -= 10; s.y += 5;
+    ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x + s.l*.8, s.y - s.l*.4); ctx.stroke();
+    if (s.l > 160) streaks.splice(i,1);
+  }
+  requestAnimationFrame(frame);
+}
+frame();
+
+const anyModalOpen = () => !!document.querySelector('.modal.open');
+document.querySelectorAll('[data-modal]').forEach(b => b.onclick = () => {
+  document.getElementById(b.dataset.modal).classList.add('open');
+  document.querySelector('#' + b.dataset.modal + ' .close').focus();
+});
+document.querySelectorAll('.close').forEach(b => b.onclick = () => b.closest('.modal').classList.remove('open'));
+document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e => { if (e.target === m) m.classList.remove('open'); }));
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') document.querySelectorAll('.modal').forEach(m => m.classList.remove('open'));
+  if (e.key === 'Enter' && !anyModalOpen() && !e.target.closest('button')) launch(e);
+});
+
+// keep every video looping and playing, even if the browser pauses one
+const vids = document.querySelectorAll('.vid video');
+vids.forEach(v => {
+  v.muted = true; v.defaultMuted = true; v.volume = 0; v.loop = true;
+  v.addEventListener('ended', () => { v.currentTime = 0; v.play().catch(()=>{}); });
+  v.addEventListener('pause', () => { if (!document.hidden) v.play().catch(()=>{}); });
+  v.addEventListener('error', () => { v.parentElement.style.background = 'linear-gradient(135deg,#0a1a5c,#02030a)'; });
+});
+const kick = () => vids.forEach(v => v.play().catch(()=>{}));
+kick(); addEventListener('click', kick, {once:true}); addEventListener('keydown', kick, {once:true});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
+
+let launching = false, audioCtx;
+function beep(f, d){
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = f; o.type = 'square'; g.gain.value = .05;
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + d);
+  } catch(e){}
+}
+function reset(){
+  launching = false; speed = 1;
+  document.body.classList.remove('launch');
+  document.getElementById('count').style.display = 'none';
+  document.getElementById('fade').style.opacity = 0;
+  kick();
+}
+addEventListener('pageshow', e => { if (e.persisted) reset(); });
+
+function launch(e){
+  if (e) e.preventDefault();
+  if (launching) return; launching = true;
+  const c = document.getElementById('count');
+  c.style.fontSize = '14vw'; c.style.display = 'flex';
+  let n = 3; c.textContent = n; beep(440, .2);
+  const iv = setInterval(() => {
+    n--;
+    if (n > 0) { c.textContent = n; beep(440, .2); return; }
+    clearInterval(iv);
+    c.style.fontSize = '9vw'; c.textContent = 'LIFTOFF'; beep(880, .6);
+    document.body.classList.add('launch'); speed = 14;
+    setTimeout(() => document.getElementById('fade').style.opacity = 1, 1700);
+    setTimeout(() => { location.href = '/game/HAB.html'; }, 2500);
+  }, 900);
+}
+document.getElementById('play').addEventListener('click', launch);
+</script>
+</body>
+</html>
